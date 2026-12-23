@@ -1,0 +1,35 @@
+{
+  "FileVersion": 3,
+  "Version": 0,
+  "VersionName": "0.2.0",
+  "SemVersion": "0.2.0",
+  "GameVersion": "523335 || 588266",
+  "FriendlyName": "Slime Instead!",
+  "Description": "Gently glowing 3D slimes for the built-in Arachnophobia Mode. No changes when the option is off.",
+  "Category": "Modding",
+  "CreatedBy": "Slime Instead",
+  "CanContainContent": true,
+  "RequiredOnRemote": false,
+  "EnabledByDefault": true,
+  "Installed": false,
+  "IsBetaVersion": true,
+  "Plugins": [
+    {
+      "Name": "Wwise",
+      "Enabled": true,
+      "BasePlugin": true
+    },
+    {
+      "Name": "SML",
+      "Enabled": true,
+      "SemVersion": ">=3.12.1"
+    }
+  ],
+  "Modules": [
+    {
+      "Name": "SlimeInstead",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ]
+}
