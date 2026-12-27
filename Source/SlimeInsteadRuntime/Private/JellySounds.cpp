@@ -62,7 +62,7 @@ void UJellyBell::Listen()
 #if !WITH_EDITOR
     SUBSCRIBE_METHOD_VIRTUAL(UAkAudioEvent::PostOnGameObjectID,GetMutableDefault<UAkAudioEvent>(),
         [](auto& Scope,UAkAudioEvent* Event,AkGameObjectID,const FOnAkPostEventCallback*,AkCallbackFunc,void*,AkCallbackType,FWaitEndOfEventAction* Wait,EAkAudioContext){
-            if(!IsInGameThread()||!VoiceCount||Wait||!IsStinger(Event->GetFName()))return;
+            if(!IsInGameThread()||VoiceCount<=0||!IsValid(Event)||Wait||!IsStinger(Event->GetFName()))return;
             static auto* Mode=IConsoleManager::Get().FindConsoleVariable(TEXT("FG.ArachnophobiaMode"));
             if(Mode&&Mode->GetInt())Scope.Override(AkPlayingID(0));
         });
@@ -107,7 +107,7 @@ void UJellyBell::OnComponentDestroyed(bool Destroying)
 
 void UJellyBell::PlayCue(ESound Which)
 {
-    if(!IsValid(Voice)||Popped)return;
+    if(!IsValid(Voice)||Popped||!Clips.IsValidIndex(int32(Which))||!IsValid(Clips[int32(Which)]))return;
     const double Now=GetWorld()->GetTimeSeconds();
     if(Which==ESound::Step){
         Alternate=!Alternate;

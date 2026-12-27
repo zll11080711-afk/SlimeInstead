@@ -1,4 +1,6 @@
 #include "JellyBell.h"
+#include "Misc/CoreDelegates.h"
+#include "Misc/PackageName.h"
 #include "Creature/FGCreature.h"
 #include "FGHealthComponent.h"
 #include "Modules/ModuleManager.h"
@@ -29,10 +31,40 @@ const FColony Colonies[] = {
     {TEXT("/SlimeInstead/SM_Dusk.SM_Dusk"),{1.f,.226f,.007f},  {.209f,.023f,.004f}, {1.f,.57f,.031f}},
     {TEXT("/SlimeInstead/SM_Fern.SM_Fern"),{.39f,.042f,.82f}, {.033f,.006f,.113f},{.99f,.28f,.985f}}
 };
+const FBoolProperty* Arachnid=nullptr;
 int32 Family(const AFGCreature* C)
 {
-    const FString N=C->GetClass()->GetName();
-    return N.Contains(TEXT("Elite"))?2:(N.Contains(TEXT("Child"))?0:1);
+    const FName N=C->GetClass()->GetFName();
+    static const FName Names[]={TEXT("Char_Stinger_Child_C"),TEXT("Char_Stinger_C"),TEXT("Char_EliteStinger_C")};
+    for(int32 i=0;i<3;++i)if(N==Names[i])return i;
+    return INDEX_NONE;
+}
+
+// Check reflected inputs and mounted packages before taking over any part
+// of the accessibility presentation. Content remains lazily loaded.
+bool Compatible()
+{
+    auto* Class=AFGCreature::StaticClass();
+    auto* Fn=Class->FindFunctionByName(TEXT("ConfigureArachnophobiaMode"));
+    Arachnid=FindFProperty<FBoolProperty>(Class,TEXT("mIsArachnid"));
+    if(!Arachnid || !Fn || Fn->NumParms!=1 || !Fn->HasAnyFunctionFlags(FUNC_Native) ||
+        !FindFProperty<FBoolProperty>(Fn,TEXT("isArachnophobiaMode")) ||
+        !FindFProperty<FObjectProperty>(Class,TEXT("mArachnophobia_Material")) ||
+        !FindFProperty<FObjectProperty>(Class,TEXT("mArachnophobia_Sprite")) ||
+        Class->GetStructureSize()!=sizeof(AFGCreature))return false;
+    for(const TCHAR* Key:{TEXT("mSmallIconArachnophobiaMode"),TEXT("mBigIconArachnophobiaMode")}){
+        auto* Field=FindFProperty<FObjectProperty>(UFGCreatureDescriptor::StaticClass(),Key);
+        if(!Field || Field->PropertyClass!=UTexture2D::StaticClass())return false;
+    }
+    for(const TCHAR* Name:{TEXT("SM_Dew"),TEXT("SM_Dusk"),TEXT("SM_Fern"),TEXT("SM_Cone"),TEXT("SM_Tag"),TEXT("SM_Fizz"),
+        TEXT("M_Pulp"),TEXT("M_Glow"),TEXT("M_Fizz"),TEXT("M_Lantern"),TEXT("T_Dew"),TEXT("T_Dusk"),TEXT("T_Fern"),
+        TEXT("S_Step"),TEXT("S_Dew"),TEXT("S_Notice"),TEXT("S_Stretch"),TEXT("S_Jump"),TEXT("S_Land"),TEXT("S_Fizz"),TEXT("S_Pop")}){
+        if(!FPackageName::DoesPackageExist(FString(TEXT("/SlimeInstead/"))+Name)){
+            UE_LOG(LogTemp,Warning,TEXT("SlimeInstead: missing package %s"),Name);
+            return false;
+        }
+    }
+    return true;
 }
 
 // The descriptor's ordinary icons stay untouched. The game itself decides
@@ -113,7 +145,7 @@ UJellyBell::UJellyBell()
 
 void UJellyBell::Configure(AFGCreature* C,bool Enabled)
 {
-    if(!IsValid(C)||!C->GetIsArachnid()||C->GetNetMode()==NM_DedicatedServer||C->IsActorBeingDestroyed())return;
+    if(!IsValid(C)||!Arachnid || !Arachnid->GetPropertyValue_InContainer(C)||C->GetNetMode()==NM_DedicatedServer||C->IsActorBeingDestroyed())return;
     // The stock game has just set the correct mesh, AI and sound state.
     // Its OFF path already restores visibility. Never override normal mode.
     UJellyBell* Bell=C->FindComponentByClass<UJellyBell>();
@@ -132,6 +164,12 @@ void UJellyBell::Configure(AFGCreature* C,bool Enabled)
     auto* Capsule=C->GetCapsuleComponent();
     if(!Capsule)return;
     const int32 Index=Family(C);
+    if(Index==INDEX_NONE || !C->GetMesh())return;
+    bool Target=false;
+    for(auto* Part:C->GetComponents())
+        if(Part && (Part->GetFName()==TEXT("ArachnophobiaMaterial") ||
+                    Part->GetFName()==TEXT("ArachnophobiaSprite"))){Target=true;break;}
+    if(!Target)return;
     const FColony& Dye=Colonies[Index];
     auto* Model=LoadObject<UStaticMesh>(nullptr,Dye.Path);
     if(!Model||!Model->GetMaterial(0)){
@@ -285,7 +323,7 @@ void UJellyBell::TickComponent(float Dt,ELevelTick Kind,FActorComponentTickFunct
         Hop=.035f;
         Lean=FMath::Clamp(float(V.Z)*.007f,-10.f,10.f);
     }else if(auto* Montage=C->GetCurrentMontage()){
-        auto* Anim=C->GetMesh()->GetAnimInstance();
+        auto* Anim=C->GetMesh()?C->GetMesh()->GetAnimInstance():nullptr;
         if(Anim&&Montage->GetPlayLength()>.001f){
             float T=FMath::Clamp(Anim->Montage_GetPosition(Montage)/Montage->GetPlayLength(),0.f,1.f);
             float Drive=FMath::Sin(PI*T);
@@ -312,14 +350,23 @@ public:
     virtual void StartupModule() override
     {
 #if !WITH_EDITOR
-        if(!IsRunningDedicatedServer()){
-            UJellyBell::Listen();
-            FWorldDelegates::OnWorldInitializedActors.AddStatic(&InstallScannerIcons);
-            SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGCreature::ConfigureArachnophobiaMode_Implementation,
-                GetMutableDefault<AFGCreature>(),&UJellyBell::Configure);
+        if(!IsRunningDedicatedServer())
+            FCoreDelegates::OnFEngineLoopInitComplete.AddStatic(&Enable);
+#endif
+    }
+    static void Enable()
+    {
+#if !WITH_EDITOR
+        if(!FModuleManager::Get().IsModuleLoaded(TEXT("AkAudio")) || !Compatible()){
+            UE_LOG(LogTemp,Warning,TEXT("SlimeInstead: vanilla mode (creature schema, content or Wwise unavailable)"));
+            return;
         }
+        SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGCreature::ConfigureArachnophobiaMode_Implementation,
+            GetMutableDefault<AFGCreature>(),&UJellyBell::Configure);
+        UJellyBell::Listen();
+        FWorldDelegates::OnWorldInitializedActors.AddStatic(&InstallScannerIcons);
+        UE_LOG(LogTemp,Display,TEXT("SlimeInstead: creature and content checks passed, mode handler ready"));
 #endif
     }
 };
-IMPLEMENT_MODULE(FSlimeInsteadModule,SlimeInstead)
-
+IMPLEMENT_MODULE(FSlimeInsteadModule,SlimeInsteadRuntime)
